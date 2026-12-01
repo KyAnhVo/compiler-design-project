@@ -19,4 +19,21 @@ public class IfStmt extends Stmt {
         s += thenStmt instanceof Block ? " else" : "\n" + tabs(t) + "else";
         return s + (elseStmt instanceof IfStmt ? " " + elseStmt.inline(t) : body(elseStmt, t));
     }
+
+    @Override
+    public String toString() {
+        return "if (" + cond + ")";
+    }
+
+    void check(Context ctx) throws TypeCheckException {
+        checkCondition("if", cond, ctx, this);
+        thenStmt.check(ctx);
+        if (elseStmt != null) {
+            elseStmt.check(ctx);
+        }
+    }
+
+    boolean alwaysReturns() {
+        return elseStmt != null && thenStmt.alwaysReturns() && elseStmt.alwaysReturns();
+    }
 }

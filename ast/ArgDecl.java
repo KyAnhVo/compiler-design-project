@@ -10,6 +10,14 @@ public class ArgDecl {
         this.isArray = isArray;
     }
 
+    public DataType dataType() {
+        return isArray ? DataType.of(type).arrayOf() : DataType.of(type);
+    }
+
+    public String id() {
+        return id;
+    }
+
     public String toString() {
         return type + " " + id + (isArray ? "[]" : "");
     }

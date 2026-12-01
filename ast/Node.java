@@ -8,6 +8,15 @@ import java.util.stream.Collectors;
 public abstract class Node {
     public abstract String toString(int t);
 
+    /** Type checks this node, declaring whatever it declares in ctx's symbol table. */
+    abstract void check(Context ctx) throws TypeCheckException;
+
+    /** The node as it appears in an error message. */
+    @Override
+    public String toString() {
+        return toString(0);
+    }
+
     static String tabs(int t) {
         return "\t".repeat(t);
     }
@@ -28,5 +37,11 @@ public abstract class Node {
         }
         body += lines(stmts, t + 1);
         return "{\n" + (body.isEmpty() ? "" : body + "\n") + tabs(t) + "}";
+    }
+
+    static void checkAll(List<? extends Node> nodes, Context ctx) throws TypeCheckException {
+        for (Node n : nodes) {
+            n.check(ctx);
+        }
     }
 }

@@ -4,60 +4,58 @@ JFLEX=$(JAVA) -jar jflex-full-1.8.2.jar
 CUPJAR=./java-cup-11b.jar
 CUP=$(JAVA) -jar $(CUPJAR)
 
-# Both phases share the lexer, the driver and the AST. Only the grammar differs,
-# so each one is generated and compiled into its own directory.
 BUILD = build
-AST   = $(wildcard ast/*.java)
+SRC   = $(wildcard ast/*.java typecheck/*.java) ScannerTest.java TypeCheckingTest.java
 
 NETID = kxv220016
 NAME  = ky-anh-vo
-PKG   = project02-$(NETID)-$(NAME)
+PKG   = project03-$(NETID)-$(NAME)
 
-PHASE ?= 2
-
-.PHONY: default all phase1 phase2 run test submit clean
+.PHONY: default all run print test submit clean
 
 default: all
 
-all: phase1 phase2
+all: $(BUILD)/.compiled
 
-phase1: $(BUILD)/phase1/.compiled
-phase2: $(BUILD)/phase2/.compiled
+# Type check one file. Usage: make run FILE=p3tests/fullValidProgram.as
+run: all
+	@$(JAVA) -cp $(BUILD):$(CUPJAR) TypeCheckingTest $(FILE)
 
-# Usage: make run PHASE=1 FILE=Phase1Tests/Phase1_statements.txt
-run: phase$(PHASE)
-	@$(JAVA) -cp $(BUILD)/phase$(PHASE):$(CUPJAR) ScannerTest $(FILE)
+# Pretty-print one file's AST (Project 2). Usage: make print FILE=tests/Phase2_full.txt
+print: all
+	@$(JAVA) -cp $(BUILD):$(CUPJAR) ScannerTest $(FILE)
 
+# Type checks every p3tests/*.as and pretty-prints every tests/*.txt into results/.
 test: all
-	@for p in 1 2; do \
-		mkdir -p results/phase$$p; \
-		for f in Phase$${p}Tests/*.txt; do \
-			out=results/phase$$p/$$(basename $$f .txt)-output.txt; \
-			echo "=== $$f ==="; \
-			$(JAVA) -cp $(BUILD)/phase$$p:$(CUPJAR) ScannerTest $$f > $$out; \
-			cat $$out; echo; \
-		done; \
+	@mkdir -p results
+	@for f in p3tests/*.as; do \
+		out=results/$$(basename $$f .as)-output.txt; \
+		$(JAVA) -cp $(BUILD):$(CUPJAR) TypeCheckingTest $$f > $$out; \
+		printf '%-28s %s\n' "$$f" "$$(cat $$out)"; \
+	done
+	@for f in tests/*.txt; do \
+		$(JAVA) -cp $(BUILD):$(CUPJAR) ScannerTest $$f > results/$$(basename $$f .txt)-output.txt; \
 	done
 
 submit: clean test
 	tar -cJf $(PKG).tar.xz \
-		tokens.jflex phase1 phase2 ast ScannerTest.java Makefile README.md errors_and_solutions.pdf \
-		*.jar Phase1Tests/*.txt Phase2Tests/*.txt example_input.txt example_output-1.txt results
+		tokens.jflex grammar.cup ast typecheck ScannerTest.java TypeCheckingTest.java Makefile README.md \
+		*.jar tests/*.txt p3tests/*.as results
 	@echo "Created $(PKG).tar.xz"
 
 clean:
 	rm -rf $(BUILD) results
 
-$(BUILD)/%/parser.java: %/grammar.cup
+$(BUILD)/parser.java: grammar.cup
 	@mkdir -p $(@D)
 	$(CUP) -interface -destdir $(@D) $<
 
-$(BUILD)/%/Lexer.java: tokens.jflex
+$(BUILD)/Lexer.java: tokens.jflex
 	@mkdir -p $(@D)
 	$(JFLEX) --nobak -d $(@D) $<
 
-$(BUILD)/%/.compiled: $(BUILD)/%/parser.java $(BUILD)/%/Lexer.java ScannerTest.java $(AST)
-	$(JAVAC) --release 11 -cp $(CUPJAR) -d $(@D) $(@D)/parser.java $(@D)/sym.java $(@D)/Lexer.java ScannerTest.java $(AST)
+$(BUILD)/.compiled: $(BUILD)/parser.java $(BUILD)/Lexer.java $(SRC)
+	$(JAVAC) --release 11 -cp $(CUPJAR) -d $(@D) $(@D)/parser.java $(@D)/sym.java $(@D)/Lexer.java $(SRC)
 	@touch $@
 
-.PRECIOUS: $(BUILD)/%/parser.java $(BUILD)/%/Lexer.java
+.PRECIOUS: $(BUILD)/parser.java $(BUILD)/Lexer.java

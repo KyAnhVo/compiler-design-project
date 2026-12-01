@@ -1,0 +1,1 @@
+Error: cannot initialize float y with bool : float y = false;

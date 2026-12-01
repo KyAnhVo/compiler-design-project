@@ -10,4 +10,8 @@ public class ParenExpr extends Expr {
         boolean atom = inner instanceof Name || inner instanceof CallExpr || inner instanceof Literal;
         return atom ? "(" + inner + ")" : inner.toString();
     }
+
+    DataType type(Context ctx) throws TypeCheckException {
+        return inner.type(ctx);
+    }
 }

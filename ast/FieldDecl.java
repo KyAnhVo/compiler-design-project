@@ -29,4 +29,18 @@ public class FieldDecl extends Node {
             + (init != null ? " = " + init : "")
             + ";";
     }
+
+    /** The initializer is checked before the name is declared, so it cannot refer to the variable itself. */
+    void check(Context ctx) throws TypeCheckException {
+        DataType t = arraySize != null ? DataType.of(type).arrayOf() : DataType.of(type);
+        if (init != null) {
+            DataType v = init.type(ctx);
+            if (!v.coercibleTo(t)) {
+                throw new TypeCheckException("cannot initialize " + t + " " + id + " with " + v, this);
+            }
+        }
+        if (!ctx.table.declare(SymbolTable.Entry.variable(id, t, isFinal))) {
+            throw new TypeCheckException(id + " is already declared in this scope", this);
+        }
+    }
 }

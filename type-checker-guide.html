@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Type Checker Walkthrough</title>
+</head>
+<body>
+
+<h1>How the type checker works</h1>
+<p>A guide to the parser, AST, symbol table and type rules in this project, from source file to <code>All good!</code> or the first error.</p>
+
+<h2>1. The big picture</h2>
+<pre>
+source file ──► Lexer ──► parser ──► AST (Program) ──┬──► ScannerTest:      pretty-print  (Project 2)
+             tokens.jflex  grammar.cup   ast/*.java   └──► TypeCheckingTest:  type check    (Project 3)
+</pre>
+<p>There is one lexer, one grammar and one AST. Two small drivers do different things with the finished tree:</p>
+<ul>
+  <li><code>ScannerTest.java</code> prints it back out, formatted (<code>make print</code>).</li>
+  <li><code>TypeCheckingTest.java</code> calls <code>program.check(new Context())</code> and prints <code>All good!</code> or the first error (<code>make run</code>).</li>
+</ul>
+<table border="1">
+  <tr><th>Where</th><th>What's in it</th></tr>
+  <tr><td><code>tokens.jflex</code></td><td>Lexer: keywords, operators, literals, <code>\\</code> and <code>\* *\</code> comments</td></tr>
+  <tr><td><code>grammar.cup</code></td><td>Phase 2 grammar; the actions build AST nodes</td></tr>
+  <tr><td><code>ast/</code></td><td>One class per grammar construct; each can print itself and check itself</td></tr>
+  <tr><td><code>typecheck/DataType.java</code></td><td>What a type is, and which types coerce to which</td></tr>
+  <tr><td><code>typecheck/SymbolTable.java</code></td><td>Hash table of stacks, with scopes</td></tr>
+  <tr><td><code>typecheck/Context.java</code></td><td>Symbol table plus the return type of the method being checked</td></tr>
+  <tr><td><code>typecheck/TypeCheckException.java</code></td><td>The error, printed as <code>Error: &lt;reason&gt; : &lt;code&gt;</code></td></tr>
+</table>
+
+<h2>2. Parsing</h2>
+<p>The grammar is the Phase 2 grammar from Project 2: the operator precedence table, the matched/unmatched split that decides where a dangling <code>else</code> goes, and <code>Memberdecls</code> rewritten so it has no conflicts. Project 3 changed only one thing: each literal now records its type when it is created.</p>
+<pre>
+INTLIT:l  {: RESULT = new Literal(l, DataType.INT); :}
+STRLIT:l  {: RESULT = new Literal(l, DataType.STRING); :}
+TRUE      {: RESULT = new Literal("true", DataType.BOOL); :}
+</pre>
+<p>Without this, the checker couldn't tell <code>1</code>, <code>'a'</code> and <code>"a"</code> apart.</p>
+
+<h2>3. The AST: three kinds of node</h2>
+<table border="1">
+  <tr><th>Base class</th><th>Used for</th><th>Checking method</th></tr>
+  <tr><td><code>Node</code></td><td><code>Program</code>, <code>FieldDecl</code>, <code>MethodDecl</code>, every <code>Stmt</code></td><td><code>void check(Context)</code>: checks the node and declares what it declares; throws on the first error</td></tr>
+  <tr><td><code>Stmt extends Node</code></td><td>if, while, assign, read/print, call, return, <code>++</code>/<code>--</code>, block</td><td>also <code>boolean alwaysReturns()</code></td></tr>
+  <tr><td><code>Expr</code></td><td>Name, call, literal, unary, binary, cast, ternary, parentheses</td><td><code>DataType type(Context)</code>: checks the expression and returns its type</td></tr>
+</table>
+<p>The checker is a recursive walk that works like the pretty-printer. Each node checks its own rule and asks its children to check themselves. Statements ask their expressions for a type and then decide whether that type is acceptable.</p>
+
+<h2>4. How the walk goes</h2>
+<pre>
+Program.check            open class scope ─► check members in order ─► close scope
+ ├─ FieldDecl.check      type the initializer, check coercion, then declare the name
+ └─ MethodDecl.check     declare the method FIRST (so it can call itself)
+                          open scope ─► declare params ─► check fields + stmts ─► close scope
+                          non-void method? every path must return, otherwise error
+     └─ Stmt.check …     Block opens and closes its own scope
+         └─ Expr.type …  Name/CallExpr look things up in the symbol table
+</pre>
+<p>The order of these steps explains several rules:</p>
+<ul>
+  <li><b>Members are checked top to bottom</b>, so a method can only call itself or methods above it. Calling a method declared later gives <code>undeclared method</code>, as the spec asks.</li>
+  <li><b>A method is declared before its body is checked</b>, so recursion works: <code>sqrt</code> calls <code>sqrt</code> in <code>fullValidProgram</code>.</li>
+  <li><b>A field's initializer is checked before the field is declared</b>, so <code>int x = x;</code> gives <code>undeclared variable x</code>.</li>
+</ul>
+<p><code>Context.returnType</code> is set while a method's body is checked. That is how a <code>ReturnStmt</code> knows which type it has to match.</p>
+
+<h2>5. Types and coercion</h2>
+<p>A <code>DataType</code> is a base type (<code>int</code>, <code>float</code>, <code>char</code>, <code>bool</code>, <code>string</code> or <code>void</code>) plus a flag saying whether it's an array. Whether a variable is <code>final</code> is stored in its symbol table entry, not in its type. Coercion is decided in one method, <code>coercibleTo(target)</code>:</p>
+<pre>
+same type                       → ok   (the only rule for arrays: int[] → int[] only)
+array or void involved          → no
+target is string                → ok   (any other scalar becomes a string)
+int → float, int → bool         → ok
+everything else (char→int, bool→int, float→int, …) → no
+</pre>
+<p>Most rules reuse this method. Assignment, arguments, returns and field initializers check <code>value.coercibleTo(target)</code>. Conditions, <code>~</code>, <code>||</code>/<code>&amp;&amp;</code> and the ternary condition check <code>coercibleTo(BOOL)</code>. The operators have their own rules:</p>
+<table border="1">
+  <tr><th>Operator</th><th>Accepts</th><th>Result</th></tr>
+  <tr><td><code>+</code> with a string on either side</td><td>the other side must coerce to string</td><td>string</td></tr>
+  <tr><td><code>+ - * /</code></td><td>int / float</td><td>float if either side is float, else int</td></tr>
+  <tr><td><code>&lt; &gt; &lt;= &gt;= == &lt;&gt;</code></td><td>int / float only</td><td>bool</td></tr>
+  <tr><td><code>|| &amp;&amp;</code>, prefix <code>~</code></td><td>anything that coerces to bool</td><td>bool</td></tr>
+  <tr><td>prefix <code>+ -</code></td><td>int / float</td><td>same type</td></tr>
+  <tr><td><code>(T) e</code></td><td>int, float, char or bool, to any of them</td><td>T</td></tr>
+  <tr><td><code>(c ? a : b)</code></td><td><code>c</code> coerces to bool; <code>a</code> and <code>b</code> exactly the same type</td><td>that type</td></tr>
+</table>
+
+<h2>6. The symbol table</h2>
+<p>It's a hash table of 211 buckets, and each bucket is a stack of entries with the newest on top. Each <code>Entry</code> holds a name, a kind (variable or method), a type, a <code>final</code> flag and, for methods, the parameter types. It also holds two links:</p>
+<ul>
+  <li><code>belowInBucket</code>: the next older entry in the same bucket. This makes each bucket a stack.</li>
+  <li><code>prevInScope</code>: the entry declared just before it in the same scope. This chains together everything declared in one scope.</li>
+</ul>
+<p><code>scopes</code> is a list where <code>scopes[d]</code> is the newest entry declared in scope <code>d</code>.</p>
+
+<h3>Example: <code>ok_restore</code></h3>
+<pre>
+class a {
+  float x;
+  void main() {
+    {
+      int x;
+      x = 1;
+    }
+    x = 1.5;
+  }
+}
+</pre>
+<p><code>x</code> hashes to bucket 120 and <code>main</code> to bucket 84. Here is the state inside the inner block, after <code>int x</code> is declared:</p>
+<pre>
+buckets[120] ──► [int x, d=2] ──► [float x, d=0] ──► null
+buckets[84]  ──► [void main(), d=0] ──► null
+
+scopes[0] (class) ──► main ──prevInScope──► float x
+scopes[1] (main)  ──► null
+scopes[2] (block) ──► int x
+</pre>
+<ol>
+  <li><code>x = 1</code>: <code>lookup("x")</code> walks bucket 120 from the top and stops at <code>int x</code>. int to int is fine.</li>
+  <li>The block ends: <code>closeScope()</code> follows <code>scopes[2]</code> (just <code>int x</code>) and sets <code>buckets[120] = int x.belowInBucket</code>. Only one entry is touched.</li>
+  <li><code>x = 1.5</code>: bucket 120 has <code>float x</code> on top again. float to float is fine.</li>
+</ol>
+<pre>
+buckets[120] ──► [float x, d=0] ──► null
+buckets[84]  ──► [void main(), d=0] ──► null
+
+scopes[0] (class) ──► main ──prevInScope──► float x
+scopes[1] (main)  ──► null
+</pre>
+
+<h3>The four operations</h3>
+<ul>
+  <li><b><code>lookup(name)</code></b>: hash the name and walk that one bucket from the top. The first match is the innermost declaration.</li>
+  <li><b><code>declare(e)</code></b>: walk the bucket only while entries still belong to the current scope. A matching name there is a redeclaration. Otherwise push <code>e</code> onto the bucket and onto the current scope's chain. Variables and methods share buckets, which is why <code>redefVarAsMethod</code> fails.</li>
+  <li><b><code>closeScope()</code></b>: follow the closing scope's <code>prevInScope</code> chain and set <code>buckets[e.bucket] = e.belowInBucket</code> for each entry. This touches only that scope's entries, never all 211 buckets. That is the pointer trick.</li>
+  <li><b>Keeping scopes</b>: <code>closeScope()</code> returns the scope's entries in declaration order. <code>Program</code>, <code>MethodDecl</code> and <code>Block</code> store them in a <code>scope</code> field for the final part of the project.</li>
+</ul>
+<pre>
+public List&lt;Entry&gt; closeScope() {
+    LinkedList&lt;Entry&gt; closed = new LinkedList&lt;&gt;();
+    for (Entry e = scopes.remove(scopes.size() - 1); e != null; e = e.prevInScope) {
+        buckets[e.bucket] = e.belowInBucket;
+        closed.addFirst(e);
+    }
+    return closed;
+}
+</pre>
+<p>Popping is always safe: everything pushed after an inner-scope entry belongs to the same scope and has already been popped, so the entry is on top of its bucket. Names that share a bucket, such as <code>"Aa"</code> and <code>"BB"</code> (both bucket 2), were tested directly.</p>
+
+<h2>7. The "every path returns" rule</h2>
+<table border="1">
+  <tr><th>Statement</th><th>Always returns when…</th></tr>
+  <tr><td><code>return …;</code></td><td>always</td></tr>
+  <tr><td><code>{ … }</code> block, or a method body</td><td>any of its statements always returns</td></tr>
+  <tr><td><code>if (…) A else B</code></td><td>both A and B always return</td></tr>
+  <tr><td><code>if (…) A</code> without else, <code>while</code>, anything else</td><td>never (the branch or loop might not run)</td></tr>
+</table>
+<p>After checking the body, <code>MethodDecl</code> checks <code>alwaysReturns(stmts)</code> for every non-void method. That's what catches <code>noReturn.as</code>.</p>
+
+<h2>8. Errors</h2>
+<p>Every failed check throws <code>new TypeCheckException(reason, where)</code>. The exception travels straight up to <code>TypeCheckingTest</code>, which prints it. <code>where</code> is the node that caused the error:</p>
+<ul>
+  <li><b>Expressions</b> print fully parenthesized, e.g. <code>("test" - "other")</code>.</li>
+  <li><b>Statements</b> print their own line, e.g. <code>y = 2;</code>.</li>
+  <li><b><code>if</code> and <code>while</code></b> print only their header, e.g. <code>if (x)</code>.</li>
+  <li><b>Methods</b> print only their signature, e.g. <code>int main()</code>.</li>
+</ul>
+<pre>
+badString.as         Error: cannot apply - to string and string : ("test" - "other")
+noReturn.as          Error: method main does not return a value on every path : int main()
+redefVarAsMethod.as  Error: y is already declared in this scope : void y()
+fullValidProgram.as  All good!
+</pre>
+
+<h2>9. Rules the spec left open</h2>
+<table border="1">
+  <tr><th>Question</th><th>Decision</th></tr>
+  <tr><td>Output format</td><td>Match the reference project: stop at the first error</td></tr>
+  <tr><td>Missing return</td><td>Every path of a non-void method must return</td></tr>
+  <tr><td>Casts</td><td>Any of int, float, char, bool to any other</td></tr>
+  <tr><td><code>==</code> / <code>&lt;&gt;</code></td><td>int / float only, as the spec says</td></tr>
+  <tr><td>Names</td><td>Variables and methods share one namespace; parameters share a scope with the method's top-level locals</td></tr>
+  <tr><td><code>char</code></td><td>Does not coerce to int or float</td></tr>
+  <tr><td>Arrays</td><td>Index must be exactly <code>int</code>; assignment and arguments need the exact same array type</td></tr>
+  <tr><td>Ternary</td><td>Both branches must have exactly the same type</td></tr>
+  <tr><td>Field initializers</td><td>Can't refer to the field itself; a <code>final</code> without initializer is allowed</td></tr>
+</table>
+
+<h2>10. Where to change things</h2>
+<table border="1">
+  <tr><th>To change…</th><th>Edit</th></tr>
+  <tr><td>Which types coerce to which</td><td><code>DataType.coercibleTo</code></td></tr>
+  <tr><td>What an operator accepts</td><td><code>BinaryExpr.result</code>, <code>UnaryExpr.type</code>, <code>CastExpr.type</code>, <code>TernaryExpr.type</code></td></tr>
+  <tr><td>Statement rules (final, read/print, returns)</td><td>that statement's <code>check</code> in <code>ast/</code></td></tr>
+  <tr><td>Scoping or redeclaration</td><td><code>SymbolTable.declare</code> / <code>closeScope</code>, and where <code>openScope</code> is called</td></tr>
+  <tr><td>Error wording</td><td>the <code>TypeCheckException</code> messages at each check</td></tr>
+</table>
+
+<h3>Make targets</h3>
+<table border="1">
+  <tr><th>Target</th><th>What it does</th></tr>
+  <tr><td><code>make</code></td><td>Builds everything into <code>build/</code></td></tr>
+  <tr><td><code>make run FILE=…</code></td><td>Type checks one file</td></tr>
+  <tr><td><code>make print FILE=…</code></td><td>Pretty-prints one file (Project 2)</td></tr>
+  <tr><td><code>make test</code></td><td>Type checks <code>p3tests/*.as</code>, pretty-prints <code>tests/*.txt</code>, writes <code>results/</code></td></tr>
+  <tr><td><code>make submit</code></td><td>Clean, test, and pack <code>project03-…tar.xz</code></td></tr>
+  <tr><td><code>make clean</code></td><td>Removes <code>build/</code> and <code>results/</code></td></tr>
+</table>
+
+<p>To practice for the interview, run <code>make run FILE=p3tests/fullValidProgram.as</code> and trace <code>getDistance</code> through sections 4 to 6 by hand.</p>
+
+</body>
+</html>

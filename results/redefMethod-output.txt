@@ -1,0 +1,1 @@
+Error: foo is already declared in this scope : int foo(int x)

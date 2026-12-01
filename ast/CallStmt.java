@@ -9,4 +9,9 @@ public class CallStmt extends Stmt {
     String inline(int t) {
         return call + ";";
     }
+
+    /** The return value is ignored, so a void method is fine here. */
+    void check(Context ctx) throws TypeCheckException {
+        call.type(ctx);
+    }
 }

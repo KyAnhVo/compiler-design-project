@@ -5,4 +5,7 @@
  */
 public abstract class Expr {
     public abstract String toString();
+
+    /** Type checks this expression and returns its type. */
+    abstract DataType type(Context ctx) throws TypeCheckException;
 }
